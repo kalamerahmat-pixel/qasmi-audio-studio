@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Qasmi Audio Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#101b2d;--panel:#192840;--line:#2d4263;--ink:#eef3fb;--soft:#9db0cc;--amber:#f2a93b;--wave:#63d2c6}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif;display:flex;flex-direction:column}
+header,footer{padding:12px 16px;background:var(--panel)}
+header{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+h1{font-size:1.1rem;margin:0;flex:1}
+button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:42px;cursor:pointer}
+button:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--amber)}
+button:disabled{opacity:.4}
+.main{background:var(--amber);border-color:var(--amber);color:#101b2d;font-weight:600}
+.on{background:var(--amber);color:#101b2d}
+main{flex:1;overflow:auto}
+#home{max-width:520px;margin:auto;padding:48px 20px;text-align:center}
+#home h2{font-size:1.8rem;margin:0 0 8px}
+#home p{color:var(--soft);margin:0 0 24px}
+.track{border-bottom:1px solid var(--line);padding:10px 12px}
+.head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.name{flex:1;min-width:140px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.head input{width:90px;accent-color:var(--amber)}
+.lane{position:relative;margin-top:8px;background:var(--panel);border-radius:6px}
+canvas{display:block;width:100%;height:80px;cursor:pointer}
+.cursor{position:absolute;top:0;bottom:0;width:2px;background:var(--amber);left:0;pointer-events:none}
+footer{border-top:1px solid var(--line);padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+#seek{width:100%;accent-color:var(--amber)}
+.bar{display:flex;align-items:center;gap:8px}
+#time{margin-left:auto;font-variant-numeric:tabular-nums;font-size:1.1rem}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+ <h1>Qasmi Audio Studio</h1>
+ <button id="add">Import audio</button>
+</header>
+<main>
+ <div id="home">
+  <h2>Start your project</h2>
+  <p>Choose one or more audio files from your device. They stay on your device and are not uploaded.</p>
+  <button class="main" id="first">Choose audio</button>
+ </div>
+ <div id="tracks"></div>
+</main>
+<p id="msg" role="status" style="margin:0;padding:0 16px;color:var(--amber)"></p>
+<footer hidden>
+ <input type="range" id="seek" min="0" step="0.01" value="0" aria-label="Position">
+ <div class="bar">
+  <button class="main" id="play">Play</button>
+  <button id="stop">Stop</button>
+  <span id="time"></span>
+ </div>
+</footer>
+<input type="file" id="file" accept="audio/*" multiple hidden>
+<script>
+const $=id=>document.getElementById(id);
+let ctx,tracks=[],playing=false,pos=0,startedAt=0;
+const duration=()=>Math.max(0,...tracks.map(t=>t.buf.duration));
+const now=()=>playing?Math.min(duration(),ctx.currentTime-startedAt):pos;
+const clock=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+
+function levels(){
+ const solo=tracks.some(t=>t.solo);
+ tracks.forEach(t=>t.gain.gain.value=(t.mute||(solo&&!t.solo))?0:t.vol);
+}
+function halt(){tracks.forEach(t=>{if(t.src){try{t.src.stop()}catch(e){}t.src=null}})}
+function play(){
+ ctx.resume();halt();
+ if(pos>=duration())pos=0;
+ tracks.forEach(t=>{
+  if(pos>=t.buf.duration)return;
+  t.src=ctx.createBufferSource();t.src.buffer=t.buf;t.src.connect(t.gain);t.src.start(0,pos);
+ });
+ startedAt=ctx.currentTime-pos;playing=true;$('play').textContent='Pause';tick();
+}
+function pause(){pos=now();playing=false;halt();$('play').textContent='Play';draw()}
+function seek(s){const was=playing;if(was)pause();pos=Math.max(0,Math.min(s,duration()));if(was)play();else draw()}
+function draw(){
+ const t=now();
+ $('seek').value=t;$('time').textContent=`${clock(t)} / ${clock(duration())}`;
+ tracks.forEach(x=>x.cursor.style.left=Math.min(100,t/x.buf.duration*100)+'%');
+}
+let frame;
+function tick(){
+ cancelAnimationFrame(frame);
+ if(!playing)return;
+ if(now()>=duration()){pause();pos=0}
+ draw();if(playing)frame=requestAnimationFrame(tick);
+}
+function wave(canvas,buf){
+ const w=canvas.width=1000,h=canvas.height=80,g=canvas.getContext('2d'),d=buf.getChannelData(0),step=Math.max(1,Math.floor(d.length/w));
+ g.fillStyle='#63d2c6';
+ for(let x=0;x<w;x++){
+  let peak=0;
+  for(let i=x*step;i<(x+1)*step&&i<d.length;i++)peak=Math.max(peak,Math.abs(d[i]));
+  const y=Math.max(1,peak*h);g.fillRect(x,(h-y)/2,1,y);
+ }
+}
+function addTrack(name,buf){
+ const el=document.createElement('section');el.className='track';
+ el.innerHTML=`<div class="head"><span class="name"></span><button data-a="mute" aria-pressed="false">Mute</button><button data-a="solo" aria-pressed="false">Solo</button><input type="range" min="0" max="1.5" step="0.01" value="1" aria-label="Volume"><button data-a="del">Remove</button></div><div class="lane"><canvas tabindex="0" aria-label="Waveform, tap to seek"></canvas><div class="cursor"></div></div>`;
+ el.querySelector('.name').textContent=name;
+ const t={buf,vol:1,mute:false,solo:false,gain:ctx.createGain(),el,cursor:el.querySelector('.cursor')};
+ t.gain.connect(ctx.destination);
+ el.querySelector('input').oninput=e=>{t.vol=+e.target.value;levels()};
+ el.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+  const a=b.dataset.a;
+  if(a==='del'){
+   const was=playing;if(was)pause();
+   tracks=tracks.filter(x=>x!==t);el.remove();t.gain.disconnect();
+   pos=Math.min(pos,duration());levels();show();if(was&&tracks.length)play();return;
+  }
+  t[a]=!t[a];b.classList.toggle('on',t[a]);b.setAttribute('aria-pressed',t[a]);levels();
+ });
+ const c=el.querySelector('canvas');
+ c.onclick=e=>{const r=c.getBoundingClientRect();seek((e.clientX-r.left)/r.width*buf.duration)};
+ wave(c,buf);$('tracks').append(el);tracks.push(t);levels();
+}
+function show(){
+ $('home').hidden=tracks.length>0;
+ document.querySelector('footer').hidden=!tracks.length;
+ $('seek').max=duration();draw();
+}
+$('add').onclick=$('first').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const files=[...e.target.files];e.target.value='';
+ ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+ const failed=[];
+ for(const f of files){
+  $('msg').textContent='Opening '+f.name+'…';
+  try{addTrack(f.name,await ctx.decodeAudioData(await f.arrayBuffer()))}catch(err){failed.push(f.name)}
+ }
+ $('msg').textContent=failed.length?'Could not open: '+failed.join(', ')+'. Try an MP3 or WAV file.':'';
+ show();if(playing)play();
+};
+$('play').onclick=()=>playing?pause():play();
+$('stop').onclick=()=>{if(playing)pause();pos=0;draw()};
+$('seek').oninput=e=>seek(+e.target.value);
+</script>
+</body>
+</html>
